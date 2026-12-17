@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fundraising Campaign Tracker</title>
+  <style>
+    *{box-sizing:border-box}
+    body{font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:0 auto;padding:1.5em;background:#f0fdf4;color:#14532d}
+    h1{color:#166534}
+    .topbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1em;margin-bottom:1.5em}
+    .card{background:#fff;border:1px solid #bbf7d0;border-radius:12px;padding:1.2em;margin:1em 0;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+    .bar{height:14px;background:#dcfce7;border-radius:7px;overflow:hidden;margin:.6em 0}
+    .bar>i{display:block;height:100%;background:#16a34a;width:0;transition:width .4s}
+    input,textarea,select{padding:.6em;border-radius:8px;border:1px solid #86efac;font:inherit;width:100%;margin:.25em 0}
+    button{background:#16a34a;color:#fff;border:0;padding:.65em 1.1em;border-radius:8px;font:inherit;font-weight:600;cursor:pointer}
+    button:hover{background:#15803d}
+    button.alt{background:#fff;color:#166534;border:1px solid #86efac}
+    .row{display:flex;gap:.6em;flex-wrap:wrap;align-items:center}
+    .row>*{flex:1;min-width:120px}
+    .hidden{display:none}
+    .meta{font-size:.9em;color:#4b5563}
+    .tag{display:inline-block;background:#dcfce7;color:#166534;font-size:.75em;padding:.15em .6em;border-radius:999px;margin-right:.3em}
+  </style>
+</head>
+<body>
+  <h1>💚 Fundraising Campaign Tracker</h1>
+
+  <!-- AUTH BAR -->
+  <div id="authbar" class="card">
+    <h3>Login / Sign up</h3>
+    <div class="row">
+      <input id="u" placeholder="username">
+      <input id="p" type="password" placeholder="password">
+      <button onclick="doLogin()">Login</button>
+      <button class="alt" onclick="doRegister()">Register</button>
+    </div>
+    <p class="meta" id="who"></p>
+  </div>
+
+  <!-- NEW CAMPAIGN (organiser only) -->
+  <div id="create" class="card hidden">
+    <h3>Create a Campaign (Organiser)</h3>
+    <input id="ctitle" placeholder="Campaign title">
+    <textarea id="cdesc" placeholder="Description"></textarea>
+    <div class="row">
+      <input id="cgoal" type="number" placeholder="Goal amount (RWF)">
+      <input id="cdead" type="date">
+      <button onclick="createCampaign()">Create</button>
+    </div>
+  </div>
+
+  <div id="list"></div>
+
+<script>
+const API = '/api';
+let token = localStorage.getItem('token') || '';
+
+async function api(path, opts={}) {
+  opts.headers = Object.assign({'Content-Type':'application/json'}, opts.headers||{});
+  if (token) opts.headers['Authorization'] = 'Bearer ' + token;
+  const res = await fetch(API + path, opts);
+  const data = await res.json().catch(()=>null);
+  if (!res.ok) {
+    const msg = data?.detail || JSON.stringify(data);
+    throw new Error(msg);
+  }
+  return data;
+}
+
+async function doRegister() {
+  try {
+    await api('/auth/register/', {
+      method:'POST',
+      body: JSON.stringify({username:u.value, password:p.value})
+    });
+    alert('Registered! Now click Login.');
+  } catch(e) { alert('Register failed: ' + e.message); }
+}
+
+async function doLogin() {
+  const res = await fetch(API + '/auth/token/', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({username:u.value, password:p.value})
+  });
+  const data = await res.json();
+  if (res.ok) {
+    token = data.access;
+    localStorage.setItem('token', token);
+    localStorage.setItem('username', u.value);
+    showLoggedIn();
+    load();
+  } else {
+    alert('Login failed: ' + JSON.stringify(data));
+  }
+}
+
+function logout() {
+  token = '';
+  localStorage.removeItem('token');
+  localStorage.removeItem('username');
+  document.getElementById('create').classList.add('hidden');
+  document.getElementById('who').textContent = '';
+  load();
+}
+
+function showLoggedIn() {
+  const name = localStorage.getItem('username') || 'user';
+  document.getElementById('who').innerHTML = `Logged in as <b>${name}</b> <button class="alt" onclick="logout()">Logout</button>`;
+  document.getElementById('create').classList.remove('hidden');
+}
+
+async function load() {
+  const campaigns = await api('/campaigns/');
+  document.getElementById('list').innerHTML = campaigns.length ? campaigns.map(c => {
+    const pct = c.goal_amount > 0 ? Math.min(100, c.raised_amount / c.goal_amount * 100) : 0;
+    return `
+    <div class="card">
+      <h3>${c.title}</h3>
+      <p>${c.description}</p>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <p><b>${Number(c.raised_amount).toLocaleString()} RWF</b> raised of ${Number(c.goal_amount).toLocaleString()} RWF
+         <span class="tag">${c.donations_count} donations</span>
+         <span class="tag">deadline ${c.deadline}</span></p>
+      <div class="row">
+        <input type="number" id="amt-${c.id}" placeholder="Amount (RWF)" min="1">
+        <input id="msg-${c.id}" placeholder="Message (optional)">
+        <button onclick="donate(${c.id})">Donate</button>
+      </div>
+    </div>`;
+  }).join('') : '<p>No campaigns yet.</p>';
+}
+
+async function createCampaign() {
+  try {
+    await api('/campaigns/', {
+      method:'POST',
+      body: JSON.stringify({
+        title: document.getElementById('ctitle').value,
+        description: document.getElementById('cdesc').value,
+        goal_amount: document.getElementById('cgoal').value,
+        deadline: document.getElementById('cdead').value
+      })
+    });
+    await load();
+    alert('Campaign created!');
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function donate(id) {
+  try {
+    const amount = document.getElementById('amt-'+id).value;
+    const message = document.getElementById('msg-'+id).value;
+    if (!amount || amount <= 0) throw new Error('Enter a valid amount');
+    await api('/donations/', {
+      method:'POST',
+      body: JSON.stringify({campaign:id, amount, message})
+    });
+    await load();
+    alert('Thank you for your donation! 💚');
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+if (token) { showLoggedIn(); load(); } else { load(); }
+</script>
+</body>
+</html>
